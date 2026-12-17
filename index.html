@@ -487,6 +487,47 @@ const powers=[
 ];
 let activePower=powers[0];
 const rgba=(rgb,alpha)=>`rgba(${rgb},${alpha})`;
+// Prepare a reusable image in the selected hue. Canvas filter is deliberately
+// not used: older WebKit versions ignore it when the hero/card is drawn.
+function powerHueMatrix(degrees){
+ const radians=degrees*Math.PI/180,c=Math.cos(radians),s=Math.sin(radians);
+ return [
+  .213+.787*c-.213*s,.715-.715*c-.715*s,.072-.072*c+.928*s,
+  .213-.213*c+.143*s,.715+.285*c+.140*s,.072-.072*c-.283*s,
+  .213-.213*c-.787*s,.715-.715*c+.715*s,.072+.928*c+.072*s
+ ];
+}
+function rotatePowerPixels(pixels,degrees){
+ if(((degrees%360)+360)%360===0)return pixels;
+ const m=powerHueMatrix(degrees);
+ for(let i=0;i<pixels.length;i+=4){
+  if(pixels[i+3]===0)continue;
+  const r=pixels[i],g=pixels[i+1],b=pixels[i+2];
+  pixels[i]=m[0]*r+m[1]*g+m[2]*b;
+  pixels[i+1]=m[3]*r+m[4]*g+m[5]*b;
+  pixels[i+2]=m[6]*r+m[7]*g+m[8]*b;
+ }
+ return pixels;
+}
+const powerImageCache=new WeakMap();
+function imageInPowerColor(image,degrees){
+ const hue=((degrees%360)+360)%360;
+ if(hue===0)return image;
+ let variants=powerImageCache.get(image);
+ if(variants&&variants.has(hue))return variants.get(hue);
+ const colored=document.createElement('canvas');
+ colored.width=image.naturalWidth||image.width;
+ colored.height=image.naturalHeight||image.height;
+ const context=colored.getContext('2d',{willReadFrequently:true});
+ context.drawImage(image,0,0);
+ const frame=context.getImageData(0,0,colored.width,colored.height);
+ rotatePowerPixels(frame.data,hue);
+ context.putImageData(frame,0,0);
+ if(!variants){variants=new Map();powerImageCache.set(image,variants);}
+ variants.set(hue,colored);
+ return colored;
+}
+
 const imageFilter=()=>`hue-rotate(${activePower.hue}deg)`;
 const stage=$('stage'),canvas=$('scene'),ctx=canvas.getContext('2d',{alpha:true});
 const hand=$('hand'),intro=$('intro'),finale=$('finale'),count=$('count');
@@ -541,7 +582,7 @@ function drawStars(seconds,brightness=1){
 function drawHero(h,alpha,seconds,bottom){
  if(alpha<=0)return;const w=h*2/3;
  ctx.save();ctx.globalAlpha=alpha;const glow=ctx.createRadialGradient(width*.5,bottom-3,0,width*.5,bottom,Math.max(1,w*.52));glow.addColorStop(0,rgba(activePower.glowRgb,.27));glow.addColorStop(1,rgba(activePower.rgb,0));ctx.fillStyle=glow;ctx.fillRect(width/2-w,bottom-w*.4,w*2,w*.8);
- ctx.save();ctx.globalAlpha*=.94+.06*Math.sin(seconds*1.35);ctx.filter=imageFilter();ctx.drawImage(person,width/2-w/2,bottom-h,w,h);ctx.restore();
+ ctx.save();ctx.globalAlpha*=.94+.06*Math.sin(seconds*1.35);ctx.drawImage(imageInPowerColor(person,activePower.hue),width/2-w/2,bottom-h,w,h);ctx.restore();
  const pulse=.5+.5*Math.sin(seconds*1.4),heartY=bottom-h+h*.26;
  const heart=ctx.createRadialGradient(width/2,heartY,0,width/2,heartY,h*(.065+pulse*.025));heart.addColorStop(0,rgba(activePower.lightRgb,.32+pulse*.24));heart.addColorStop(1,rgba(activePower.rgb,0));ctx.fillStyle=heart;ctx.fillRect(width/2-h*.1,heartY-h*.1,h*.2,h*.2);
  ctx.restore();
@@ -629,6 +670,7 @@ function selectPower(index){
  stopUniverse();recapPage=PAGE.power;storyScreen.hidden=true;storyScreen.inert=true;recapNav.hidden=true;$('openingScreen').hidden=true;openingActive=false;
 
  activePower=powers[index];
+ if(ready)imageInPowerColor(person,activePower.hue);
  stage.style.setProperty('--power-rgb',activePower.rgb);stage.style.setProperty('--glow-rgb',activePower.glowRgb);stage.style.setProperty('--power-hue',activePower.hue+'deg');stage.style.setProperty('--power-soft',activePower.soft);
  $('powerTitle').replaceChildren();activePower.lines.forEach((line,i)=>{if(i)$('powerTitle').append(document.createElement('br'));$('powerTitle').append(document.createTextNode(line))});
  $('powerName').textContent=activePower.name;hand.alt='Сияющая ладонь — '+activePower.name.toLowerCase();
@@ -655,14 +697,14 @@ async function save(){
   const halo=g.createRadialGradient(540,950,0,540,950,650);halo.addColorStop(0,rgba(exportPower.rgb,.33));halo.addColorStop(1,rgba(exportPower.rgb,0));g.fillStyle=halo;g.fillRect(0,0,1080,1620);
   g.textAlign='center';g.fillStyle='#e2d0f7';g.font='400 25px Mentor, Arial';g.fillText('СИЛА НАСТАВНИЧЕСТВА / 2026',540,110);g.font='400 27px Mentor, Arial';g.fillText('ВАША СУПЕРСПОСОБНОСТЬ',540,240);
   g.fillStyle='#fff7ff';let titleSize=103;g.font=`700 ${titleSize}px Mentor, Arial`;while(exportPower.lines.some(line=>g.measureText(line).width>950)&&titleSize>60){titleSize--;g.font=`700 ${titleSize}px Mentor, Arial`;}g.fillText(exportPower.lines[0],540,375);g.fillText(exportPower.lines[1],540,484);
-  g.font='400 38px Mentor, Arial';g.fillStyle=exportPower.soft;g.fillText(exportPower.name,540,563);g.save();g.beginPath();g.rect(0,630,1080,810);g.clip();g.filter=`hue-rotate(${exportPower.hue}deg)`;g.drawImage(hand,190,610,700,1050);g.restore();
+  g.font='400 38px Mentor, Arial';g.fillStyle=exportPower.soft;g.fillText(exportPower.name,540,563);g.save();g.beginPath();g.rect(0,630,1080,810);g.clip();g.drawImage(imageInPowerColor(hand,exportPower.hue),190,610,700,1050);g.restore();
   g.fillStyle='#f7eeff';g.font='400 36px Mentor, Arial';g.fillText('Героем может быть каждый',540,1525);
   const blob=await new Promise(resolve=>c.toBlob(resolve,'image/png'));if(!blob)throw new Error('Empty image');
   const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='Моя_сила_наставника_'+exportPower.slug+'_2026.png';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);toast('Карточка готова к сохранению');
  }catch(error){toast('Не удалось сохранить карточку. Попробуйте еще раз.');}finally{saveButton.disabled=false}
 }
 saveButton.addEventListener('click',save);
-Promise.all([person.decode(),hand.decode(),community.decode(),document.fonts.ready]).then(()=>{buildMorph();ready=true;startButton.disabled=false;$('hint').textContent='Нажмите, чтобы продолжить';dimensions();}).catch(()=>{$('hint').textContent='Изображения не загрузились. Откройте файл заново.'});
+Promise.all([person.decode(),hand.decode(),community.decode(),document.fonts.ready]).then(()=>{buildMorph();imageInPowerColor(person,activePower.hue);ready=true;startButton.disabled=false;$('hint').textContent='Нажмите, чтобы продолжить';dimensions();}).catch(()=>{$('hint').textContent='Изображения не загрузились. Откройте файл заново.'});
 const RECAP_DATA = (() => {
   // The order is intentional, including ties: it is the order in the source.
   const zodiac = [
@@ -906,6 +948,7 @@ function drawUniverse(progress,seconds){
     g.globalAlpha=orbitReveal*(.6+.3*Math.cos(angle));g.drawImage(glowSprite(['#b581ff','#729dff','#8dffc7','#ffab76'][i]),x-r,y-r,r*2,r*2);g.restore();
   }
   const focusPower=powers[RECAP_DATA.powerFor(recapAnswers.bucket,recapAnswers.sign)??0];
+  if(ready)imageInPowerColor(person,focusPower.hue);
   const pulse=reduced?0:.5+.5*Math.sin(seconds*2);
   const radius=8+smooth(p/.22)*28+pulse*5+smooth((p-.89)/.11)*19;
   const core=g.createRadialGradient(cx,cy,0,cx,cy,radius);
